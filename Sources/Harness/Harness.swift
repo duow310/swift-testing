@@ -25,7 +25,10 @@ struct Harness: Sendable {
     result.append(.option("--test-product-path"))
 
 #if SWT_TARGET_OS_APPLE
-    result.append(.option("--swiftpm-testing-helper-path"))
+    result += [
+      .option("--swiftpm-testing-helper-path"),
+      .option("--xctest-tool-path"),
+    ]
 #endif
 #endif
 
@@ -65,6 +68,22 @@ struct Harness: Sendable {
     }
   }
 
+  /// On Apple platforms, the path to the `xctest` tool.
+  ///
+  /// This tool is used to host tests written using XCTest. If the caller does
+  /// not specify this path, one is constructed relative to the harness
+  /// executable's path.
+  var xctestToolPath: String {
+    get throws {
+      if let xctestToolPath = _args.option(withLabel: "--xctest-tool-path") {
+        return xctestToolPath
+      }
+      // FIXME: derive the path somehow
+      fatalError("Could not find the 'xctest' tool.")
+    }
+  }
+
+
   /// The value of the `--verbosity` argument.
   ///
   /// The logic of this property is equivalent to that of the
@@ -97,6 +116,7 @@ struct Harness: Sendable {
     let testProductPaths = _args.options(withLabel: "--test-product-path")
 #if SWT_TARGET_OS_APPLE
     let swiftPMTestingHelperPath = try swiftPMTestingHelperPath
+    let xctestToolPath = try xctestToolPath
 #endif
     var args = _args
     args.setOptions([], forLabel: "--test-product-path")
@@ -108,23 +128,32 @@ struct Harness: Sendable {
       args.setOptions([], forLabel: "--xunit-output")
     }
 
-    grommets += try testProductPaths.map { testProductPath in
+    grommets += try testProductPaths.flatMap { testProductPath -> [any Grommet] in
 #if SWT_TARGET_OS_APPLE
       let testProductBundle = Bundle(path: testProductPath)
       guard let testProductBinaryPath = testProductBundle?.executablePath else {
         throw CocoaError(.fileReadNoSuchFile)
       }
 
-      return LocalProcessGrommet(
-        testProductBinaryPath: testProductBinaryPath,
-        swiftPMTestingHelperPath: swiftPMTestingHelperPath,
-        commandLineArguments: args.arguments
-      )
+      return [
+        XCTestGrommet(
+          testProductPath: testProductPath,
+          xctestToolPath: xctestToolPath
+        ),
+        LocalProcessGrommet(
+          testProductBinaryPath: testProductBinaryPath,
+          swiftPMTestingHelperPath: swiftPMTestingHelperPath,
+          commandLineArguments: args.arguments
+        ),
+      ]
 #else
-      return LocalProcessGrommet(
-        testProductPath: testProductPath,
-        commandLineArguments: args.arguments
-      )
+      return [
+        XCTestGrommet(testProductPath: testProductPath),
+        LocalProcessGrommet(
+          testProductPath: testProductPath,
+          commandLineArguments: args.arguments
+        ),
+      ]
 #endif
     }
 #endif
